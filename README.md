@@ -46,26 +46,29 @@ Coolify owns `/data/coolify/proxy/docker-compose.yml`: it is rendered from
 Coolify's database and replaced on every proxy update. **Never edit it from
 Ansible** - the change is lost on the next render.
 
-The `coolify-auth` fail2ban jail needs Traefik access logging, so the role:
+Traefik starts through Coolify with its **file provider** pointed at
+`/data/coolify/proxy/dynamic`, so the role turns access logging on with a file
+in that directory (`accesslog.yml`):
 
-1. Writes `/data/coolify/proxy/docker-compose.ansible.yml`, a Compose override
-   that replaces Traefik's command with the same command Coolify uses **plus**
-   `--accesslog`, `--accesslog.filepath=/traefik/access.log` and
-   `--accesslog.format=json`. Nothing else is changed.
-2. Sets `COMPOSE_FILE=/data/coolify/proxy/docker-compose.yml:/data/coolify/proxy/docker-compose.ansible.yml`
-   on the `coolify-proxy` container. Compose picks up every mounted compose file
-   automatically, so Coolify's own `docker compose up` and its restarts merge
-   the override. The override is also read back as a bind mount on restart, so
-   it reaches the container on the next proxy restart.
-3. Rotates the access log with logrotate (`copytruncate`, daily or at 200M,
-   14 files kept). Before this the log grew to ~6 GB and was copied into every
-   restic snapshot.
+```yaml
+accessLog:
+  filePath: "/data/coolify/proxy/access.log"
+  format: json
+```
 
-If access logging is ever disabled (`coolify_fail2ban_enabled: false`), the
-override and the logrotate rule are removed again.
+Traefik re-reads its dynamic configuration, so the `coolify-auth` fail2ban jail
+gets its log without restarting anything, and Coolify's traffic rules stay
+untouched. The role also deploys `/data/coolify/proxy/docker-compose.ansible.yml`
+and merges it **once** with `docker compose` (`project_name: coolify-proxy`) so
+the container is recreated with the override file; only the port bindings are
+listed there, not the Traefik command, so a Coolify upgrade cannot be
+overwritten. When logging is already active, no merge runs at all.
 
-Once Coolify's `latest` image changes its default Traefik command, update the
-override to match. The role warns when Traefik runs without `--accesslog`.
+logrotate (`copytruncate`, daily or at 200M, 14 files) rotates the access log.
+Before this the log grew to ~6 GB and was copied into every restic snapshot.
+
+If Coolify's proxy is ever reconfigured without the file provider, the role
+warns and fail2ban has no log until the provider is re-enabled.
 
 ## Jenkins and the nightly play
 

@@ -6,33 +6,19 @@
 #
 # This role never edits the Traefik compose file: Coolify stores it in its
 # database and re-renders it, so a local edit is lost on the next render. The
-# proxy ensure tasks generate the Compose override that turns access logging on
-# via the supported path; this file only deploys the filter/jail and the logfile.
-
-- name: "[coolify fail2ban] Check Traefik access logging"
-  ansible.builtin.command:
-    argv:
-      - docker
-      - inspect
-      - "{{ coolify_proxy_container }}"
-      - --format
-      - "{{ '{{join \" \" .Args}}' }}"
-  check_mode: false
-  changed_when: false
-  failed_when: false
-  register: coolify_traefik_args
-  when: coolify_fail2ban_enabled | bool
+# proxy tasks enable access logging through Traefik's own configuration file;
+# this file only deploys the filter/jail and creates the logfile.
 
 - name: "[coolify fail2ban] Warn when Traefik access logging is disabled"
   ansible.builtin.debug:
     msg: >-
-      Traefik is running without --accesslog, so the coolify-auth jail has
-      nothing to read. The proxy tasks generate the access-log override; restart
-      the proxy through Coolify to apply it.
+      Traefik is not logging, so the coolify-auth jail has nothing to read.
+      The proxy tasks enable logging through Traefik's own configuration file.
   when:
     - coolify_fail2ban_enabled | bool
-    - coolify_traefik_args.rc | default(1) == 0
-    - "'--accesslog' not in coolify_traefik_args.stdout"
+    - coolify_proxy_running | defined
+    - coolify_proxy_running | bool
+    - not (coolify_proxy_has_accesslog | default(true) | bool)
 
 - name: "[coolify fail2ban] Ensure fail2ban is installed"
   ansible.builtin.package:

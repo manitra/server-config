@@ -1,0 +1,7 @@
+# Managed by Ansible: Traefik access log for the coolify-auth fail2ban jail.
+# Traefik is started by Coolify with its file provider pointing at this
+# directory, so this file turns logging on next to the routing rules Coolify
+# owns, without touching Coolify's proxy compose file or its Traefik command.
+accessLog:
+  filePath: "{{ coolify_fail2ban_logpath }}"
+  format: json

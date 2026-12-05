@@ -16,6 +16,8 @@
     owner: "9999"
     group: root
     mode: "0700"
+  register: coolify_base_dirs
+  changed_when: false
   loop:
     - "{{ coolify_base_dir }}"
     - "{{ coolify_source_dir }}"
@@ -225,41 +227,86 @@
     state: present
 
 # Coolify renders /data/coolify/proxy/docker-compose.yml from its database and
-# starts the proxy with `docker compose -f <that file> up`, so extra compose
-# files cannot be added and local edits are lost. Instead, give the container a
-# COMPOSE_FILE that merges the access-log override. That env value only reaches
-# the container when Compose recreates it (Coolify's proxy start or a Coolify
-# self-update), so docker restart is deliberately not used.
+# starts the proxy with `docker compose -f <that file> up`. Ansible never edits
+# it: Traefik logging is enabled through its own configuration file (in the
+# dynamic directory its file provider watches) plus a one-time merge of a small
+# compose override, so only port bindings are recreated, not the settings.
 - name: Read Coolify proxy container state
   community.docker.docker_container_info:
     name: "{{ coolify_proxy_container }}"
   register: coolify_proxy_info
 
-- name: Check Coolify proxy running flags
+- name: Check Coolify proxy running state
   ansible.builtin.set_fact:
     coolify_proxy_running: "{{ coolify_proxy_info.exists and coolify_proxy_info.container.State.Running }}"
-    coolify_proxy_has_accesslog: "{{ '--accesslog=' in (coolify_proxy_info.container.Args | default([]) | join(' ')) }}"
 
-- name: Point the Coolify proxy at the access-log override
-  community.docker.docker_container:
-    name: "{{ coolify_proxy_container }}"
-    env:
-      COMPOSE_FILE: "{{ coolify_proxy_compose_file }}"
+- name: Verify the Coolify proxy exposes Traefik's file provider
+  ansible.builtin.set_fact:
+    coolify_proxy_has_accesslog: "{{ '--accesslog=' in (coolify_proxy_info.container.Args | default([]) | join(' ')) or coolify_proxy_logs_from_file }}"
+    coolify_proxy_has_file_provider: "{{ '--providers.file.directory=' in (coolify_proxy_info.container.Args | default([]) | join(' ')) }}"
+    coolify_proxy_logs_from_file: "{{ (coolify_base_dir ~ '/proxy/dynamic/' ~ coolify_traefik_accesslog_file) in (coolify_proxy_info.container.Mounts | default([]) | map(attribute='Source') | list) }}"
+
+- name: Deploy Traefik access-log configuration
+  ansible.builtin.template:
+    src: traefik-accesslog.yml.j2
+    dest: "{{ coolify_base_dir }}/proxy/dynamic/{{ coolify_traefik_accesslog_file }}"
+    mode: "0644"
   when:
     - coolify_fail2ban_enabled | bool
     - coolify_proxy_running | bool
-    - not coolify_proxy_has_accesslog
+    - coolify_proxy_has_file_provider | bool
 
-- name: Warn when the access-log override waits for a proxy recreate
+- name: Remove Traefik access-log configuration when disabled
+  ansible.builtin.file:
+    path: "{{ coolify_base_dir }}/proxy/dynamic/{{ coolify_traefik_accesslog_file }}"
+    state: absent
+  when: not (coolify_fail2ban_enabled | bool)
+
+# One-time: merge the extra compose file so the proxy container is recreated
+# with it. Compose always merges the file afterwards, so this never runs again.
+- name: Enable Traefik access logging
+  community.docker.docker_compose_v2:
+    project_src: "{{ coolify_base_dir }}/proxy"
+    project_name: "{{ coolify_proxy_project_name }}"
+    files:
+      - docker-compose.yml
+      - docker-compose.ansible.yml
+    state: present
+    pull: never
+  when:
+    - coolify_fail2ban_enabled | bool
+    - coolify_proxy_running | bool
+    - coolify_proxy_has_file_provider | bool
+    - not coolify_proxy_has_accesslog
+  register: coolify_proxy_compose
+
+- name: Wait for the Coolify proxy to answer again
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ coolify_proxy_container }}"
+      - wget
+      - -qO-
+      - http://localhost:80/ping
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: coolify_proxy_ping.rc == 0
+  register: coolify_proxy_ping
+  when: coolify_proxy_compose is changed
+
+- name: Warn when Traefik access logging is off
   ansible.builtin.debug:
     msg: >-
-      Traefik does not log yet: the override is in place but Compose applies it
-      only when the container is recreated. Proxy updates, Coolify self-updates
-      and the next playbook run (which restarts the Coolify stack) do that.
+      Traefik is not logging: {{ 'its file provider is disabled in the Coolify
+      proxy configuration' if not coolify_proxy_has_file_provider else
+      'the access-log merge did not apply, check the proxy container' }}.
+      fail2ban has no log to read until this is fixed.
   when:
     - coolify_fail2ban_enabled | bool
     - coolify_proxy_running | bool
-    - not coolify_proxy_has_accesslog
+    - not coolify_proxy_has_file_provider or (coolify_proxy_compose is changed and coolify_proxy_ping.rc | default(0) != 0)
 
 - name: Wait for Coolify health endpoint
   uri:
