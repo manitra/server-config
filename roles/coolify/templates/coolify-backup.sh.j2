@@ -51,6 +51,15 @@ GLOBAL_EXCLUDES=(
 {% endfor %}
 )
 
+# Runtime files that earlier snapshots captured but that are no longer backed
+# up: the (rotated) Traefik access log and the short-lived acme.json. Used to
+# drop the stale blobs from existing snapshots once.
+STALE_PATH_PATTERNS=(
+{% for stale_path in coolify_restic_stale_paths %}
+  "{{ stale_path }}"
+{% endfor %}
+)
+
 REPO_KEYS=()
 SEEN_DB_KEYS=()
 DUMP_FAILURES=0

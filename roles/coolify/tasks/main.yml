@@ -143,6 +143,21 @@
     group: root
     mode: "0600"
 
+- name: Deploy Traefik access-log Compose override
+  template:
+    src: docker-compose.proxy-accesslog.yml.j2
+    dest: "{{ coolify_base_dir }}/proxy/docker-compose.ansible.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  when: coolify_fail2ban_enabled | bool
+
+- name: Remove Traefik access-log Compose override when disabled
+  file:
+    path: "{{ coolify_base_dir }}/proxy/docker-compose.ansible.yml"
+    state: absent
+  when: not (coolify_fail2ban_enabled | bool)
+
 - name: Ensure Coolify Docker network exists
   community.docker.docker_network:
     name: coolify
@@ -209,6 +224,26 @@
     remove_orphans: true
     state: present
 
+- name: Read Coolify proxy container state
+  community.docker.docker_container_info:
+    name: "{{ coolify_proxy_container }}"
+  register: coolify_proxy_info
+
+- name: Check Coolify proxy running flags
+  ansible.builtin.set_fact:
+    coolify_proxy_running: "{{ coolify_proxy_info.exists and coolify_proxy_info.container.State.Running }}"
+    coolify_proxy_has_accesslog: "{{ '--accesslog=' in (coolify_proxy_info.container.Args | default([]) | join(' ')) }}"
+
+- name: Ensure Coolify proxy runs the access-log override
+  community.docker.docker_container:
+    name: "{{ coolify_proxy_container }}"
+    env:
+      COMPOSE_FILE: "/data/coolify/proxy/docker-compose.yml:/data/coolify/proxy/docker-compose.ansible.yml"
+  when:
+    - coolify_fail2ban_enabled | bool
+    - coolify_proxy_running | bool
+    - not coolify_proxy_has_accesslog
+
 - name: Wait for Coolify health endpoint
   uri:
     url: "http://127.0.0.1:{{ coolify_app_port }}/api/health"
@@ -231,6 +266,9 @@
 
 - name: "Configure fail2ban auth hardening"
   import_tasks: fail2ban.yml
+
+- name: "Rotate the Traefik access log"
+  import_tasks: logrotate.yml
 
 - name: "Register Coolify workers via API"
   import_tasks: workers.yml

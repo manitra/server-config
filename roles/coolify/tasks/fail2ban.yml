@@ -1,57 +1,61 @@
 ---
-# ── Coolify fail2ban hardening ─────────────────────────────────────────────────
-# Monitors Traefik JSON access logs for:
-#   • POST /login (any status – brute-force detection)
+# ── Coolify fail2ban hardening ────────────────────────────────────────────────
+# Watches the Traefik JSON access log for:
+#   • any request to /login (brute-force detection)
 #   • /api/* returning 401 or 403 (API auth failures)
 #
-# Requires Traefik access logging enabled on the coolify-proxy container.
+# This role never edits the Traefik compose file: Coolify stores it in its
+# database and re-renders it, so a local edit is lost on the next render. The
+# proxy ensure tasks generate the Compose override that turns access logging on
+# via the supported path; this file only deploys the filter/jail and the logfile.
+
+- name: "[coolify fail2ban] Check Traefik access logging"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - "{{ coolify_proxy_container }}"
+      - --format
+      - "{{ '{{join \" \" .Args}}' }}"
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  register: coolify_traefik_args
+  when: coolify_fail2ban_enabled | bool
+
+- name: "[coolify fail2ban] Warn when Traefik access logging is disabled"
+  ansible.builtin.debug:
+    msg: >-
+      Traefik is running without --accesslog, so the coolify-auth jail has
+      nothing to read. The proxy tasks generate the access-log override; restart
+      the proxy through Coolify to apply it.
+  when:
+    - coolify_fail2ban_enabled | bool
+    - coolify_traefik_args.rc | default(1) == 0
+    - "'--accesslog' not in coolify_traefik_args.stdout"
 
 - name: "[coolify fail2ban] Ensure fail2ban is installed"
-  package:
+  ansible.builtin.package:
     name: fail2ban
     state: present
 
-- name: "[coolify fail2ban] Ensure fail2ban is running"
-  service:
-    name: fail2ban
-    state: started
-    enabled: true
-
-- name: "[coolify fail2ban] Enable Traefik JSON access log in proxy compose"
-  block:
-    - name: "[coolify fail2ban] Check if access log already enabled"
-      command: grep -q 'accesslog' "{{ coolify_base_dir }}/proxy/docker-compose.yml"
-      register: _cf2b_log_check
-      changed_when: false
-      failed_when: false
-
-    - name: "[coolify fail2ban] Add access log args to proxy compose"
-      shell: |
-        set -euo pipefail
-        file="{{ coolify_base_dir }}/proxy/docker-compose.yml"
-        cp "$file" "$file.bak-$(date +%s)"
-        sed -i "/--providers.docker.exposedbydefault=false/a\      - '--accesslog=true'\n      - '--accesslog.filepath=/traefik/access.log'\n      - '--accesslog.format=json'" "$file"
-      when: _cf2b_log_check.rc != 0
-
-    - name: "[coolify fail2ban] Restart proxy to apply access logging"
-      command:
-        cmd: docker compose up -d traefik
-        chdir: "{{ coolify_base_dir }}/proxy"
-      changed_when: true
-      when: _cf2b_log_check.rc != 0
+- name: "[coolify fail2ban] Ensure Traefik access log file exists"
+  ansible.builtin.file:
+    path: "{{ coolify_fail2ban_logpath }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0644"
+    access_time: preserve
+    modification_time: preserve
   when: coolify_fail2ban_enabled | bool
 
 - name: "[coolify fail2ban] Deploy fail2ban filter"
-  copy:
+  ansible.builtin.copy:
     dest: "/etc/fail2ban/filter.d/{{ coolify_fail2ban_filter_name }}.conf"
     content: |
-      # Coolify auth brute-force filter
-      # Reads Traefik JSON access logs.
-      # Matches: any request to /login (GET+POST, brute-force detection)
-      #          and API calls returning 401/403.
+      # Coolify auth brute-force filter (reads Traefik JSON access logs).
       [Definition]
-      _host = [0-9a-fA-F.:]+
-      prefregex = ^<F-MLFID>(.*)</F-MLFID>$
       failregex = "ClientHost":"<HOST>".*"RequestPath":"/login"
                   "ClientHost":"<HOST>".*"RequestPath":"/api/[^"]*".*"DownstreamStatus":(401|403)
       ignoreregex =
@@ -63,7 +67,7 @@
   when: coolify_fail2ban_enabled | bool
 
 - name: "[coolify fail2ban] Deploy fail2ban jail"
-  copy:
+  ansible.builtin.copy:
     dest: "/etc/fail2ban/jail.d/{{ coolify_fail2ban_filter_name }}.conf"
     content: |
       [{{ coolify_fail2ban_filter_name }}]
@@ -81,3 +85,9 @@
     mode: "0644"
   notify: restart fail2ban
   when: coolify_fail2ban_enabled | bool
+
+- name: "[coolify fail2ban] Ensure fail2ban is running"
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true

@@ -10,3 +10,10 @@ jenkins_plugin_updates_enabled: true
 jenkins_plugin_update_timeout: 300
 jenkins_plugin_update_metadata_expiration: 3600
 jenkins_plugin_restart_mode: safe
+
+# Package upgrades no longer restart Jenkins (see roles/maintain/tasks/update-package.yml):
+# a restart mid-nightly-play kills the play, since the play itself runs as a
+# Jenkins build. Jenkins restarts itself once a day instead, well outside the
+# daily maintenance window (03:00 local).
+jenkins_restart_hour: 6
+jenkins_restart_minute: 30

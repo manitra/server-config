@@ -1,0 +1,32 @@
+{# Coolify renders /data/coolify/proxy/docker-compose.yml from its database and
+   silently replaces local edits. This override is mounted as
+   /traefik/docker-compose.ansible.yml inside the proxy container; the
+   "Ensure Coolify proxy runs the access-log override" task points
+   COMPOSE_FILE at it so `docker compose up` in /data/coolify/proxy merges it
+   with Coolify's own file (Compose picks up every locally mounted compose file
+   automatically). Docker re-reads mounted files on restart only, so the
+   override reaches the container on the next proxy restart (through Coolify). #}
+services:
+  traefik:
+    command: !override
+      - '--ping=true'
+      - '--ping.entrypoint=http'
+      - '--api.dashboard=true'
+      - '--entrypoints.http.address=:80'
+      - '--entrypoints.https.address=:443'
+      - '--entrypoints.http.http.encodequerysemicolons=true'
+      - '--entryPoints.http.http2.maxConcurrentStreams=250'
+      - '--entrypoints.https.http.encodequerysemicolons=true'
+      - '--entryPoints.https.http2.maxConcurrentStreams=250'
+      - '--entrypoints.https.http3'
+      - '--providers.file.directory=/traefik/dynamic/'
+      - '--providers.file.watch=true'
+      - '--certificatesresolvers.letsencrypt.acme.httpchallenge=true'
+      - '--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http'
+      - '--certificatesresolvers.letsencrypt.acme.storage=/traefik/acme.json'
+      - '--api.insecure=false'
+      - '--providers.docker=true'
+      - '--providers.docker.exposedbydefault=false'
+      - '--accesslog=true'
+      - '--accesslog.filepath=/traefik/access.log'
+      - '--accesslog.format=json'

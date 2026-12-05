@@ -1,0 +1,14 @@
+# Traefik cannot be told to reopen its access log, so rotate by copy: the live
+# file is truncated in place and Traefik keeps appending to the same inode.
+# fail2ban reads the copied file and follows the new one with a reopen.
+{{ coolify_fail2ban_logpath }} {
+    daily
+    rotate {{ coolify_proxy_accesslog_rotate }}
+    maxsize {{ coolify_proxy_accesslog_maxsize }}
+    compress
+    delaycompress
+    copytruncate
+    missingok
+    notifempty
+    create 0644 root root
+}

@@ -140,6 +140,20 @@
 - name: Apply pending Jenkins handlers
   ansible.builtin.meta: flush_handlers
 
+- name: Restart Jenkins daily to pick up package upgrades
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/jenkins.service.d/restart.conf
+    mode: '0644'
+    content: |
+      # Managed by Ansible. Package upgrades never restart Jenkins, so run the
+      # new version on a fixed daily restart, away from the nightly play.
+      [Timer]
+      OnCalendar=
+      OnCalendar=*-*-* {{ '%02d' | format(jenkins_restart_hour) }}:{{ '%02d' | format(jenkins_restart_minute) }}:00
+      Persistent=true
+  notify:
+    - Reload systemd
+
 - name: Wait for Jenkins to accept local connections
   ansible.builtin.wait_for:
     host: "{{ jenkins_listen_address }}"
@@ -282,11 +296,15 @@
     - jenkins_plugin_restart_mode == 'safe'
   no_log: true
 
+# policy-rc.d blocks `systemctl restart jenkins` (it protects the nightly play
+# from dpkg), so restart through systemctl with the bypass variable instead.
 - name: Apply immediate Jenkins plugin update restart
   ansible.builtin.systemd:
     name: jenkins
     enabled: yes
     state: restarted
+  environment:
+    SYSTEMD_BYPASS_POLICY_RC_D: "1"
   when:
     - jenkins_plugin_updates_enabled | bool
     - jenkins_plugin_restart_required | default(false) | bool

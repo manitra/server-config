@@ -40,6 +40,46 @@ To re-apply only that setting: `ansible-playbook daily.yml --tags apt_phasing`.
 
 Before applying `daily.yml`, make sure every relay user password referenced from `group_vars/smtp_relay.yml` exists in `group_vars/all/vault.yml`, under `smtp_relay.users`. The role fails safely when a relay password is empty or missing.
 
+## Coolify ownership and Traefik access logging
+
+Coolify owns `/data/coolify/proxy/docker-compose.yml`: it is rendered from
+Coolify's database and replaced on every proxy update. **Never edit it from
+Ansible** - the change is lost on the next render.
+
+The `coolify-auth` fail2ban jail needs Traefik access logging, so the role:
+
+1. Writes `/data/coolify/proxy/docker-compose.ansible.yml`, a Compose override
+   that replaces Traefik's command with the same command Coolify uses **plus**
+   `--accesslog`, `--accesslog.filepath=/traefik/access.log` and
+   `--accesslog.format=json`. Nothing else is changed.
+2. Sets `COMPOSE_FILE=/data/coolify/proxy/docker-compose.yml:/data/coolify/proxy/docker-compose.ansible.yml`
+   on the `coolify-proxy` container. Compose picks up every mounted compose file
+   automatically, so Coolify's own `docker compose up` and its restarts merge
+   the override. The override is also read back as a bind mount on restart, so
+   it reaches the container on the next proxy restart.
+3. Rotates the access log with logrotate (`copytruncate`, daily or at 200M,
+   14 files kept). Before this the log grew to ~6 GB and was copied into every
+   restic snapshot.
+
+If access logging is ever disabled (`coolify_fail2ban_enabled: false`), the
+override and the logrotate rule are removed again.
+
+Once Coolify's `latest` image changes its default Traefik command, update the
+override to match. The role warns when Traefik runs without `--accesslog`.
+
+## Jenkins and the nightly play
+
+`vps12` runs Jenkins, and the nightly `daily.yml` play is one of its builds. A
+package upgrade normally restarts Jenkins from the deb postinst, which kills the
+running play. The `maintain` role installs `/usr/sbin/policy-rc.d` so `dpkg`
+never restarts or stops `jenkins`, and the `jenkins` role installs a
+`jenkins.service.d/restart.conf` drop-in that restarts Jenkins once a day at
+06:30, well after the 03:00 play.
+
+The daily job runs over SSH from `vps12` (the `server-config` Jenkins job passes
+`--vault-password-file`), using the existing SSH access it already has to every
+host.
+
 ## Coolify restic backup
 
 The `coolify` role's backup tasks run on every host of the `[coolify_workloads]`
@@ -68,6 +108,9 @@ workers (`[coolify_worker]`). Each host backs up its own local Docker workloads.
    destination directory on `vps06`, and authorizes the source host key there.
 5. The `backuper` account on `vps06` is managed through the `maintain` role, so
    the backup destination is codified in the repo too.
+6. The Traefik runtime files are **not** backed up: the (rotated) access log and
+   `acme.json` are excluded, and a one-time snapshot rewrite
+   (`coolify_restic_stale_paths`) drops the blobs older snapshots captured.
 
 ### Why this is the safe default
 

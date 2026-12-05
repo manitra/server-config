@@ -55,6 +55,14 @@ coolify_restic_recovery_password_file: /etc/restic/coolify-recovery.password
 # Directory where generated logical dumps are staged before restic reads them.
 coolify_backup_generated_dir: "{{ coolify_base_dir }}/backups/generated"
 
+# Runtime files that older snapshots captured but that are not backed up
+# anymore. Removed from existing snapshots once per host, then a marker file is
+# written so the cleanup never runs again.
+coolify_restic_stale_paths:
+  - "{{ coolify_base_dir }}/proxy/access.log"
+  - "{{ coolify_base_dir }}/proxy/acme.json"
+coolify_restic_stale_cleanup_stamp: /var/lib/coolify-backup/runtime-files-removed
+
 # When true, inspect all running Docker containers on the host and dump every
 # Postgres/MySQL/MariaDB container that can be identified by image name.
 coolify_backup_autodiscover_databases: true
@@ -66,17 +74,26 @@ coolify_backup_autodiscover_mounts: true
 # Seed paths for the platform repo before runtime autodiscovery adds extra
 # Docker volume/bind-mount paths. Application repos add their own project
 # checkout path automatically from /data/coolify/applications/<compose-project>.
+# The proxy directory is listed file by file: Compose files and dynamic config
+# are backed up, the runtime logs and acme.json are not.
 coolify_restic_backup_paths:
   - "{{ coolify_source_dir }}"
-  - "{{ coolify_base_dir }}/proxy"
+  - "{{ coolify_base_dir }}/proxy/docker-compose.yml"
+  - "{{ coolify_base_dir }}/proxy/docker-compose.ansible.yml"
+  - "{{ coolify_base_dir }}/proxy/dynamic"
   - "{{ coolify_base_dir }}/services"
   - "{{ coolify_base_dir }}/sentinel"
   - "{{ coolify_base_dir }}/ssh"
 
 # Seed exclude paths. Runtime autodiscovery also adds raw live Postgres/MySQL
 # mount sources automatically so file-level restic snapshots do not touch them.
+# The Traefik runtime files are excluded too: the access log is rotated by
+# logrotate and grew to several GB when it was backed up, while acme.json is a
+# single fast-changing secret that Coolify re-issues when needed.
 coolify_restic_excludes:
   - "{{ coolify_base_dir }}/databases"
+  - "{{ coolify_base_dir }}/proxy/access.log*"
+  - "{{ coolify_base_dir }}/proxy/acme.json"
 
 # Optional manual dump definitions for non-standard DB containers or overrides.
 # In normal operation, leave these empty and let autodiscovery handle new apps.
@@ -106,7 +123,18 @@ coolify_restic_recovery_key_file: /etc/restic/coolify-recovery.key
 coolify_fail2ban_enabled: true
 coolify_fail2ban_backend: polling
 coolify_fail2ban_filter_name: coolify-auth
+coolify_proxy_container: coolify-proxy
+# Coolify renders the proxy compose file it owns and starts Traefik with
+# --accesslog only when traffic analytics is enabled. When the coolify-auth
+# jail is enabled, Ansible merges a Compose override (access log on) through
+# COMPOSE_FILE instead of editing the Coolify-managed file.
+# Traefik runs as root inside the container with the proxy dir mounted at
+# /traefik, so the access log lives in the proxy directory itself.
 coolify_fail2ban_logpath: "{{ coolify_base_dir }}/proxy/access.log"
+# logrotate keeps this many compressed daily files and also rotates early when
+# the live log reaches the maxsize, so a traffic spike cannot fill the disk.
+coolify_proxy_accesslog_rotate: 14
+coolify_proxy_accesslog_maxsize: 200M
 coolify_fail2ban_maxretry: 5
 coolify_fail2ban_findtime: 300
 coolify_fail2ban_bantime: 600

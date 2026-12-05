@@ -1,0 +1,16 @@
+---
+# ── Traefik access log rotation ────────────────────────────────────────────────
+# Traefik appends to its JSON access log forever and Coolify never rotates it.
+# Left alone it reached several GB, was copied into every restic snapshot and
+# tripped the disk-space check on vps11.
+
+- name: Ensure logrotate is configured for the Coolify Traefik access log
+  ansible.builtin.template:
+    src: logrotate-coolify-proxy.j2
+    dest: /etc/logrotate.d/coolify-proxy
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - coolify_fail2ban_enabled | bool
+    - coolify_proxy_running | bool

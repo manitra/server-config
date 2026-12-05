@@ -3,11 +3,15 @@
   ansible.builtin.systemd:
     daemon_reload: yes
 
+# policy-rc.d blocks `systemctl restart jenkins` (it protects the nightly play
+# from dpkg), so restart through systemctl with the bypass variable instead.
 - name: Restart Jenkins
   ansible.builtin.systemd:
     name: jenkins
     enabled: yes
     state: restarted
+  environment:
+    SYSTEMD_BYPASS_POLICY_RC_D: "1"
 
 - name: Reload Nginx
   ansible.builtin.systemd:

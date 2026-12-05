@@ -243,6 +243,75 @@
     mode: "0750"
   when: coolify_restic_backup_enabled | bool
 
+- name: "Default restic repository directories"
+  ansible.builtin.set_fact:
+    coolify_restic_repo_dirs: []
+
+- name: "Check whether runtime files were already removed from snapshots"
+  become: true
+  ansible.builtin.stat:
+    path: "{{ coolify_restic_stale_cleanup_stamp }}"
+  register: _coolify_stale_stamp
+  when:
+    - coolify_restic_backup_enabled | bool
+    - not ansible_check_mode
+
+- name: "List restic repositories on the backup host"
+  become: true
+  ansible.builtin.find:
+    paths: "{{ coolify_restic_repo_base }}"
+    file_type: directory
+    recurse: false
+  register: _coolify_repo_dirs
+  delegate_to: "{{ coolify_restic_backup_host }}"
+  when:
+    - coolify_restic_backup_enabled | bool
+    - not ansible_check_mode
+    - not _coolify_stale_stamp.stat.exists
+
+- name: "Remember restic repository directories"
+  ansible.builtin.set_fact:
+    coolify_restic_repo_dirs: "{{ _coolify_repo_dirs.files | default([]) | map(attribute='path') | list }}"
+  when: _coolify_repo_dirs is not skipped
+
+- name: "Remove runtime files from existing restic snapshots"
+  become: true
+  # Older snapshots still contain the Traefik access log and acme.json. These
+  # files are no longer backed up, so drop the stale blobs once per host; a
+  # marker file keeps this from re-running nightly. The two stale files are
+  # fixed in coolify_restic_stale_paths.
+  ansible.builtin.command:
+    argv:
+      - restic
+      - -r
+      - "{{ item }}"
+      - rewrite
+      - "{{ coolify_restic_stale_paths[0] }}"
+      - "{{ coolify_restic_stale_paths[1] }}"
+  environment:
+    RESTIC_PASSWORD_FILE: "{{ coolify_restic_password_file }}"
+  loop: "{{ coolify_restic_repo_dirs }}"
+  loop_control:
+    label: "{{ item }}"
+  register: _coolify_stale_cleanup
+  when:
+    - coolify_restic_backup_enabled | bool
+    - not ansible_check_mode
+    - not _coolify_stale_stamp.stat.exists
+
+- name: "Record that runtime files were removed from snapshots"
+  become: true
+  ansible.builtin.file:
+    path: "{{ coolify_restic_stale_cleanup_stamp }}"
+    state: touch
+    mode: "0644"
+  when:
+    - coolify_restic_backup_enabled | bool
+    - not ansible_check_mode
+    - not _coolify_stale_stamp.stat.exists
+    - coolify_restic_repo_dirs | length > 0
+    - _coolify_stale_cleanup.results | selectattr('rc', 'equalto', 0) | list | length == coolify_restic_repo_dirs | length
+
 - name: "Remove Coolify backup script when backup is disabled"
   become: true
   ansible.builtin.file:

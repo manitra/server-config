@@ -55,6 +55,29 @@
       changed_when: false
   when: _ondrej_files.files | length > 0
 
+# Restarting the CI server in the middle of the nightly play kills the play
+# itself: Jenkins holds the shell running ansible-playbook, and a package
+# upgrade restarts it through the deb postinst. Jenkins therefore decides when
+# to restart (the jenkins role installs a daily restart drop-in), dpkg must not.
+- name: Install the Jenkins package restart gate
+  ansible.builtin.copy:
+    dest: /usr/sbin/policy-rc.d
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      # Managed by Ansible. Never restart (or stop) Jenkins from package
+      # maintainer scripts: the nightly play runs as a Jenkins build, so a
+      # restart here kills the play itself. Jenkins restarts on its own schedule.
+      case "$1" in
+        jenkins)
+          case "$2" in
+            restart|force-reload|stop|try-restart) exit 101 ;;
+          esac
+          ;;
+      esac
+      exit 0
+  when: inventory_hostname in (groups['jenkins'] | default([]))
+
 - name: Update APT packages
   apt:
     upgrade: dist
