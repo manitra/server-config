@@ -5,20 +5,35 @@
 #   • /api/* returning 401 or 403 (API auth failures)
 #
 # This role never edits the Traefik compose file: Coolify stores it in its
-# database and re-renders it, so a local edit is lost on the next render. The
-# proxy tasks enable access logging through Traefik's own configuration file;
-# this file only deploys the filter/jail and creates the logfile.
+# database and re-renders it, so a local edit is lost on the next render.
+# Traefik must already be started with --accesslog; the check below warns when
+# it is not (traffic rules and the proxy command stay fully owned by Coolify).
+
+- name: "[coolify fail2ban] Check Traefik access logging"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - "{{ coolify_proxy_container }}"
+      - --format
+      - >-
+        {{ '{{range .Args}}{{.}} {{end}}' }}
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  register: coolify_traefik_args
+  when: coolify_fail2ban_enabled | bool
 
 - name: "[coolify fail2ban] Warn when Traefik access logging is disabled"
   ansible.builtin.debug:
     msg: >-
-      Traefik is not logging, so the coolify-auth jail has nothing to read.
-      The proxy tasks enable logging through Traefik's own configuration file.
+      Traefik runs without --accesslog, so the coolify-auth jail has nothing to
+      read. Enable the access log in Coolify (proxy command) or the jail stays
+      idle.
   when:
     - coolify_fail2ban_enabled | bool
-    - coolify_proxy_running | defined
-    - coolify_proxy_running | bool
-    - not (coolify_proxy_has_accesslog | default(true) | bool)
+    - coolify_traefik_args.rc | default(1) == 0
+    - "'--accesslog' not in coolify_traefik_args.stdout"
 
 - name: "[coolify fail2ban] Ensure fail2ban is installed"
   ansible.builtin.package:

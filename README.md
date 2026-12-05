@@ -46,29 +46,22 @@ Coolify owns `/data/coolify/proxy/docker-compose.yml`: it is rendered from
 Coolify's database and replaced on every proxy update. **Never edit it from
 Ansible** - the change is lost on the next render.
 
-Traefik starts through Coolify with its **file provider** pointed at
-`/data/coolify/proxy/dynamic`, so the role turns access logging on with a file
-in that directory (`accesslog.yml`):
+Traefik's access log feeds the `coolify-auth` fail2ban jail. It is enabled in
+the proxy command, which lives in Coolify:
 
-```yaml
-accessLog:
-  filePath: "/data/coolify/proxy/access.log"
-  format: json
+```
+--accesslog=true
+--accesslog.filepath=/traefik/access.log
+--accesslog.format=json
 ```
 
-Traefik re-reads its dynamic configuration, so the `coolify-auth` fail2ban jail
-gets its log without restarting anything, and Coolify's traffic rules stay
-untouched. The role also deploys `/data/coolify/proxy/docker-compose.ansible.yml`
-and merges it **once** with `docker compose` (`project_name: coolify-proxy`) so
-the container is recreated with the override file; only the port bindings are
-listed there, not the Traefik command, so a Coolify upgrade cannot be
-overwritten. When logging is already active, no merge runs at all.
+Keep those three flags in the proxy configuration when Coolify rewrites it. The
+role checks the running Traefik container and warns when the flags are missing;
+logrotate (`copytruncate`, daily or at 200M, 14 files) rotates the log. Before
+this the log grew to ~6 GB and was copied into every restic snapshot.
 
-logrotate (`copytruncate`, daily or at 200M, 14 files) rotates the access log.
-Before this the log grew to ~6 GB and was copied into every restic snapshot.
-
-If Coolify's proxy is ever reconfigured without the file provider, the role
-warns and fail2ban has no log until the provider is re-enabled.
+Traefik's file provider configuration (`/data/coolify/proxy/dynamic`) does not
+accept `accessLog`: the log must be enabled on the Traefik command.
 
 ## Jenkins and the nightly play
 
