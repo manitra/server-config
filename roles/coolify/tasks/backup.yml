@@ -280,15 +280,18 @@
   become: true
   # Older snapshots still contain the Traefik access log and acme.json. These
   # files are no longer backed up, so drop the stale blobs once per host; a
-  # marker file keeps this from re-running nightly. The two stale files are
-  # fixed in coolify_restic_stale_paths.
+  # marker file keeps this from re-running nightly. `rewrite` takes exclude
+  # patterns, and --forget drops the originals so prune can reclaim the space.
   ansible.builtin.command:
     argv:
       - restic
       - -r
       - "{{ item }}"
       - rewrite
+      - --forget
+      - --exclude
       - "{{ coolify_restic_stale_paths[0] }}"
+      - --exclude
       - "{{ coolify_restic_stale_paths[1] }}"
   environment:
     RESTIC_PASSWORD_FILE: "{{ coolify_restic_password_file }}"
@@ -300,6 +303,28 @@
     - coolify_restic_backup_enabled | bool
     - not ansible_check_mode
     - not _coolify_stale_stamp.stat.exists
+
+- name: "Prune repositories after the snapshot cleanup"
+  become: true
+  ansible.builtin.command:
+    argv:
+      - restic
+      - -r
+      - "{{ item }}"
+      - prune
+  environment:
+    RESTIC_PASSWORD_FILE: "{{ coolify_restic_password_file }}"
+  loop: "{{ coolify_restic_repo_dirs }}"
+  when:
+    - coolify_restic_backup_enabled | bool
+    - not ansible_check_mode
+    - not _coolify_stale_stamp.stat.exists
+    # Every rewrite must succeed (skipped items have no rc); an empty repo list
+    # is also "all succeeded" but runs nothing.
+    - >-
+      _coolify_stale_cleanup.results | default([])
+      | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0)
+      | list | length == coolify_restic_repo_dirs | length
 
 - name: "Record that runtime files were removed from snapshots"
   become: true
