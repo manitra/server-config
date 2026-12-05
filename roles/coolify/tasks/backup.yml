@@ -334,6 +334,22 @@
 - name: "Record that runtime files were removed from snapshots"
   become: true
   ansible.builtin.file:
+    path: "{{ coolify_restic_stale_cleanup_stamp | dirname }}"
+    state: directory
+    mode: "0755"
+  when:
+    - coolify_restic_backup_enabled | bool
+    - not ansible_check_mode
+    - not _coolify_stale_stamp.stat.exists
+    - coolify_restic_repo_dirs | length > 0
+    - >-
+      _coolify_stale_cleanup.results | default([])
+      | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0)
+      | list | length == coolify_restic_repo_dirs | length
+
+- name: "Write the runtime files removed marker"
+  become: true
+  ansible.builtin.file:
     path: "{{ coolify_restic_stale_cleanup_stamp }}"
     state: touch
     mode: "0644"
