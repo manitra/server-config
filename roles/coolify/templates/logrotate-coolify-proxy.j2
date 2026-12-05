@@ -10,5 +10,9 @@
     copytruncate
     missingok
     notifempty
+    firstaction
+        # One-off: drop the multi-GB backlog accumulated before rotation existed.
+        rm -f {{ coolify_fail2ban_logpath }}.1* {{ coolify_fail2ban_logpath }}-*
+    endscript
     create 0644 root root
 }

@@ -11,6 +11,4 @@
     owner: root
     group: root
     mode: "0644"
-  when:
-    - coolify_fail2ban_enabled | bool
-    - coolify_proxy_running | bool
+  when: coolify_fail2ban_enabled | bool
