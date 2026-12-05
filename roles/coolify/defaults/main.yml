@@ -130,6 +130,9 @@ coolify_proxy_container: coolify-proxy
 # COMPOSE_FILE instead of editing the Coolify-managed file.
 # Traefik runs as root inside the container with the proxy dir mounted at
 # /traefik, so the access log lives in the proxy directory itself.
+# Relative names are required: Compose resolves COMPOSE_FILE entries against
+# its project directory, not an absolute path.
+coolify_proxy_compose_file: docker-compose.yml:docker-compose.ansible.yml
 coolify_fail2ban_logpath: "{{ coolify_base_dir }}/proxy/access.log"
 # logrotate keeps this many compressed daily files and also rotates early when
 # the live log reaches the maxsize, so a traffic spike cannot fill the disk.

@@ -24,6 +24,9 @@ services:
       - '--certificatesresolvers.letsencrypt.acme.httpchallenge=true'
       - '--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http'
       - '--certificatesresolvers.letsencrypt.acme.storage=/traefik/acme.json'
+      # Keep this list equal to Coolify's default Traefik command (in
+      # bootstrap/helpers/proxy.php) plus the three access-log flags. Coolify
+      # replaces the whole command when it renders its own compose file.
       - '--api.insecure=false'
       - '--providers.docker=true'
       - '--providers.docker.exposedbydefault=false'
