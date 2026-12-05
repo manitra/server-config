@@ -62,6 +62,8 @@
 - name: Install the Jenkins package restart gate
   ansible.builtin.copy:
     dest: /usr/sbin/policy-rc.d
+    owner: root
+    group: root
     mode: "0755"
     content: |
       #!/bin/sh

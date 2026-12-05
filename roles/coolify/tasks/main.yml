@@ -234,11 +234,23 @@
     coolify_proxy_running: "{{ coolify_proxy_info.exists and coolify_proxy_info.container.State.Running }}"
     coolify_proxy_has_accesslog: "{{ '--accesslog=' in (coolify_proxy_info.container.Args | default([]) | join(' ')) }}"
 
-- name: Ensure Coolify proxy runs the access-log override
+- name: Ensure Coolify proxy uses the access-log override
   community.docker.docker_container:
     name: "{{ coolify_proxy_container }}"
     env:
       COMPOSE_FILE: "/data/coolify/proxy/docker-compose.yml:/data/coolify/proxy/docker-compose.ansible.yml"
+  when:
+    - coolify_fail2ban_enabled | bool
+    - coolify_proxy_running | bool
+
+# Compose reads every mounted compose file on `up`, so the override reaches
+# Traefik only on a restart. Restart once to apply access logging.
+- name: Restart Coolify proxy to load the access-log override
+  ansible.builtin.command:
+    argv:
+      - docker
+      - restart
+      - "{{ coolify_proxy_container }}"
   when:
     - coolify_fail2ban_enabled | bool
     - coolify_proxy_running | bool

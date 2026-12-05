@@ -258,10 +258,12 @@
 
 - name: "List restic repositories on the backup host"
   become: true
-  ansible.builtin.find:
-    paths: "{{ coolify_restic_repo_base }}"
-    file_type: directory
-    recurse: false
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      find "{{ coolify_restic_repo_directory }}" -mindepth 1 -maxdepth 1 -type d -printf '%p\n'
+  args:
+    executable: /bin/bash
   register: _coolify_repo_dirs
   delegate_to: "{{ coolify_restic_backup_host }}"
   when:
@@ -271,7 +273,7 @@
 
 - name: "Remember restic repository directories"
   ansible.builtin.set_fact:
-    coolify_restic_repo_dirs: "{{ _coolify_repo_dirs.files | default([]) | map(attribute='path') | list }}"
+    coolify_restic_repo_dirs: "{{ _coolify_repo_dirs.stdout_lines | default([]) }}"
   when: _coolify_repo_dirs is not skipped
 
 - name: "Remove runtime files from existing restic snapshots"
