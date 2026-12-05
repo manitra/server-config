@@ -258,23 +258,28 @@
 
 - name: "List restic repositories on the backup host"
   become: true
+  # The directory names are the repository names; restic needs the SFTP URI.
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
-      find "{{ coolify_restic_repo_directory }}" -mindepth 1 -maxdepth 1 -type d -printf '%p\n'
+      for dir in "{{ coolify_restic_repo_directory }}"/*/; do
+        [ -d "$dir" ] && basename "$dir"
+      done
   args:
     executable: /bin/bash
-  register: _coolify_repo_dirs
+  register: _coolify_repo_names
   delegate_to: "{{ coolify_restic_backup_host }}"
   when:
     - coolify_restic_backup_enabled | bool
     - not ansible_check_mode
     - not _coolify_stale_stamp.stat.exists
 
-- name: "Remember restic repository directories"
+- name: "Remember restic repository URIs"
   ansible.builtin.set_fact:
-    coolify_restic_repo_dirs: "{{ _coolify_repo_dirs.stdout_lines | default([]) }}"
-  when: _coolify_repo_dirs is not skipped
+    coolify_restic_repo_dirs: >-
+      {{ _coolify_repo_names.stdout_lines | default([])
+         | map('regex_replace', '^', coolify_restic_repo_base + '/') | list }}
+  when: _coolify_repo_names is not skipped
 
 - name: "Remove runtime files from existing restic snapshots"
   become: true
